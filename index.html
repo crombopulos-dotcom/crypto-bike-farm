@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Crypto Bike Farm</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <style>
+    body {
+      font-family: system-ui, sans-serif;
+      background: #050814;
+      color: #f5f5f5;
+      margin: 0;
+      padding: 16px;
+    }
+    .card {
+      background: #111827;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    }
+    h1, h2 {
+      margin: 0 0 8px;
+    }
+    .stats {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 14px;
+    }
+    .btn {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: none;
+      background: #22c55e;
+      color: #000;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-secondary {
+      background: #3b82f6;
+      color: #fff;
+    }
+    .upgrades-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 14px;
+    }
+    .upgrade-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .small {
+      font-size: 12px;
+      opacity: 0.8;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Crypto Bike Farm</h1>
+    <div id="userName" class="small">Загрузка профиля...</div>
+  </div>
+
+  <div class="card">
+    <h2>Статус байка</h2>
+    <div class="stats">
+      <div>Всего км: <span id="kmsTotal">0</span></div>
+      <div>Скорость фарма: <span id="speedPerHour">0</span> км/час</div>
+      <div>Запас топлива: <span id="fuelBalanceHours">0</span> ч</div>
+      <div>Фарм активен до: <span id="activeFuelUntil">—</span></div>
+    </div>
+    <button id="refuelBtn" class="btn">Заправить байк (сессия до 4 ч)</button>
+  </div>
+
+  <div class="card">
+    <h2>Тюнинг</h2>
+    <div class="upgrades-list">
+      <div class="upgrade-row">
+        <div>
+          Двигатель (ур.: <span id="engineLevel">0</span>)<br />
+          <span class="small">+20% скорости за уровень</span>
+        </div>
+        <button id="buyEngineBtn" class="btn-secondary btn small">
+          Купить (<span id="engineCost">100</span> км)
+        </button>
+      </div>
+      <div class="upgrade-row">
+        <div>
+          Резина (ур.: <span id="tiresLevel">0</span>)<br />
+          <span class="small">+10% скорости за уровень</span>
+        </div>
+        <button id="buyTiresBtn" class="btn-secondary btn small">
+          Купить (<span id="tiresCost">50</span> км)
+        </button>
+      </div>
+      <div class="upgrade-row">
+        <div>
+          Выхлоп (ур.: <span id="exhaustLevel">0</span>)<br />
+          <span class="small">+15% скорости за уровень</span>
+        </div>
+        <button id="buyExhaustBtn" class="btn-secondary btn small">
+          Купить (<span id="exhaustCost">80</span> км)
+        </button>
+      </div>
+    </div>
+    <div class="small" style="margin-top:8px;">
+      Км тратятся на тюнинг, но ускоряют будущий фарм.
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Топливо</h2>
+    <div class="small">
+      При регистрации вы получили топливо примерно на неделю фарма.<br />
+      Дальше топливо пополняется автоматически 2 раза в сутки небольшими порциями.
+      Для фарма заходите и заправляйте байк.
+    </div>
+  </div>
+
+  <script>
+    // Попытка инициализировать Telegram WebApp (если открыто в TG)
+    let tg = null;
+    try {
+      tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      if (tg) {
+        tg.ready();
+      }
+    } catch (e) {
+      tg = null;
+    }
+
+    const STORAGE_KEY = 'crypto_bike_farm_user_v1';
+
+    function nowMs() {
+      return Date.now();
+    }
+
+    function hoursDiff(fromMs, toMs) {
+      return (toMs - fromMs) / (1000 * 60 * 60);
+    }
+
+    function formatTime(tsMs) {
+      if (!tsMs || tsMs <= 0) return '—';
+      const d = new Date(tsMs);
+      return d.toLocaleString();
+    }
+
+    function loadUser() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      try {
+        return JSON.parse(raw);
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function saveUser() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(user));
+    }
+
+    // Инициализация пользователя (первая регистрация)
+    function createNewUser() {
+      const baseSpeed = 10;
+      const ts = nowMs();
+
+      let id = 'local_user';
+      let name = 'Гость';
+
+      if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
+        const u = tg.initDataUnsafe.user;
+        id = String(u.id);
+        name = (u.first_name || '') + ' ' + (u.last_name || '');
+      }
+
+      return {
+        id,
+        name,
+        kmsTotal: 0,
+        baseSpeedPerHour: baseSpeed,
+        speedPerHour: baseSpeed,
+        fuelBalanceHours: 168,         // ~неделя
+        activeFuelUntil: 0,           // timestamp в ms
+        lastVisitAt: ts,
+        lastFuelClaimAt: ts,
+        upgrades: {
+          engineLevel: 0,
+          tiresLevel: 0,
+          exhaustLevel: 0
+        }
+      };
+    }
+
+    let user = loadUser();
+    if (!user) {
+      user = createNewUser();
+      saveUser();
+    }
+
+    function recalcSpeed() {
+      const u = user;
+      const e = u.upgrades.engineLevel;
+      const t = u.upgrades.tiresLevel;
+      const ex = u.upgrades.exhaustLevel;
+
+      let speed = u.baseSpeedPerHour;
+      speed *= (1 + 0.2 * e);
+      speed *= (1 + 0.1 * t);
+      speed *= (1 + 0.15 * ex);
+
+      u.speedPerHour = Math.round(speed * 100) / 100;
+    }
+
+    function applyAutoFuel() {
+      const now = nowMs();
+      const hoursPassed = hoursDiff(user.lastFuelClaimAt, now);
+      const periods = Math.floor(hoursPassed / 12); // каждые 12 часов
+      if (periods > 0) {
+        const fuelPerPeriod = 2; // 2 часа за период
+        user.fuelBalanceHours += periods * fuelPerPeriod;
+        user.lastFuelClaimAt = user.lastFuelClaimAt + periods * 12 * 60 * 60 * 1000;
+      }
+    }
+
+    function updateFarm() {
+      const now = nowMs();
+      // оффлайн/онлайн фарм между lastVisitAt и сейчас, пока было топливо
+      if (user.lastVisitAt < user.activeFuelUntil) {
+        const effectiveEnd = Math.min(now, user.activeFuelUntil);
+        const activeHours = hoursDiff(user.lastVisitAt, effectiveEnd);
+        if (activeHours > 0) {
+          user.kmsTotal += activeHours * user.speedPerHour;
+        }
+      }
+      user.lastVisitAt = now;
+
+      if (now >= user.activeFuelUntil) {
+        user.activeFuelUntil = 0;
+      }
+    }
+
+    function refuel(maxSessionHours = 4) {
+      const now = nowMs();
+      if (user.fuelBalanceHours <= 0) {
+        alert('Нет топлива для заправки. Подожди автопополнения или купи топливо за Stars/TON (позже).');
+        return;
+      }
+
+      // Перед заправкой пересчитываем фарм
+      updateFarm();
+
+      const hoursToUse = Math.min(maxSessionHours, user.fuelBalanceHours);
+      user.fuelBalanceHours -= hoursToUse;
+      user.activeFuelUntil = now + hoursToUse * 60 * 60 * 1000;
+      saveUser();
+      render();
+    }
+
+    function getUpgradeCost(type) {
+      const lvl = user.upgrades[type] || 0;
+      if (type === 'engineLevel') {
+        return 100 * (lvl + 1);
+      }
+      if (type === 'tiresLevel') {
+        return 50 * (lvl + 1);
+      }
+      if (type === 'exhaustLevel') {
+        return 80 * (lvl + 1);
+      }
+      return 999999;
+    }
+
+    function buyUpgrade(type) {
+      // Обновим фарм, чтобы kmsTotal был актуален
+      updateFarm();
+      recalcSpeed();
+
+      const cost = getUpgradeCost(type);
+      if (user.kmsTotal < cost) {
+        alert('Недостаточно км для покупки тюнинга.');
+        return;
+      }
+      user.kmsTotal -= cost;
+      user.upgrades[type] = (user.upgrades[type] || 0) + 1;
+      recalcSpeed();
+      saveUser();
+      render();
+    }
+
+    function render() {
+      updateFarm();
+      recalcSpeed();
+
+      document.getElementById('userName').innerText =
+        'Пилот: ' + (user.name || 'Гость');
+
+      document.getElementById('kmsTotal').innerText =
+        user.kmsTotal.toFixed(2);
+      document.getElementById('speedPerHour').innerText =
+        user.speedPerHour.toFixed(2);
+      document.getElementById('fuelBalanceHours').innerText =
+        user.fuelBalanceHours.toFixed(2);
+      document.getElementById('activeFuelUntil').innerText =
+        formatTime(user.activeFuelUntil);
+
+      document.getElementById('engineLevel').innerText =
+        user.upgrades.engineLevel;
+      document.getElementById('tiresLevel').innerText =
+        user.upgrades.tiresLevel;
+      document.getElementById('exhaustLevel').innerText =
+        user.upgrades.exhaustLevel;
+
+      document.getElementById('engineCost').innerText =
+        getUpgradeCost('engineLevel');
+      document.getElementById('tiresCost').innerText =
+        getUpgradeCost('tiresLevel');
+      document.getElementById('exhaustCost').innerText =
+        getUpgradeCost('exhaustLevel');
+
+      // кнопка заправки дизейбл, если совсем нет топлива
+      document.getElementById('refuelBtn').disabled =
+        user.fuelBalanceHours <= 0;
+    }
+
+    // Привязка кнопок
+    document.getElementById('refuelBtn').addEventListener('click', () => {
+      refuel(4);
+    });
+
+    document.getElementById('buyEngineBtn').addEventListener('click', () => {
+      buyUpgrade('engineLevel');
+    });
+
+    document.getElementById('buyTiresBtn').addEventListener('click', () => {
+      buyUpgrade('tiresLevel');
+    });
+
+    document.getElementById('buyExhaustBtn').addEventListener('click', () => {
+      buyUpgrade('exhaustLevel');
+    });
+
+    // При загрузке страницы:
+    applyAutoFuel();
+    render();
+    saveUser();
+
+    // Периодически обновляем фарм и UI (пока вкладка открыта)
+    setInterval(() => {
+      render();
+      saveUser();
+    }, 10000); // каждые 10 секунд
+  </script>
+</body>
+</html>
